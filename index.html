@@ -467,7 +467,7 @@
             } else {
                 // 手机：不自动开摄像头（要用户点），但模型在后台先下好
                 if (window.isSecureContext && navigator.mediaDevices) {
-                    setTimeout(() => { if (!handLandmarker && !mediaPipeLoading) initMediaPipe().catch(() => {}); }, 2500);
+                    setTimeout(() => { if (!handLandmarker && !mediaPipeLoading) initMediaPipe().catch(() => {}); }, 4000); // 等首屏照片先加载完再抢带宽
                 }
                 const wrap = document.getElementById('webcam-wrapper');
                 if (wrap) wrap.style.display = 'none';
