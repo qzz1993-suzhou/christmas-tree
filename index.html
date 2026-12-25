@@ -307,11 +307,12 @@
             var el = document.getElementById('loader-text');
             if (!el) return;
             el.innerHTML = '加载失败：' + String(msg).slice(0, 200) +
-                '<br><span style="font-size:11px;letter-spacing:1px;opacity:.75">请用手机系统浏览器（Safari / Chrome）再打开一次，或把这段字截图发给树的主人</span>';
+                '<br><span style="font-size:11px;letter-spacing:1px;opacity:.75">请用手机系统浏览器（Safari / Chrome）再打开一次，或把这段字截图发给树的主人</span>' +
+                '<br><span style="display:inline-block;margin-top:12px;padding:8px 18px;border:1px solid rgba(212,175,55,.5);border-radius:4px;cursor:pointer;pointer-events:auto" onclick="location.reload()">重新加载</span>';
         }
         window.addEventListener('error', function (e) {
             if (e && e.target && (e.target.src || e.target.href)) { __showBootError('资源加载失败 ' + (e.target.src || e.target.href)); return; }
-            __showBootError((e && e.message) || '未知脚本错误');
+            __showBootError((e && e.message) || '模块加载失败（网络被拦截或浏览器版本过低）');
         }, true);
         window.addEventListener('unhandledrejection', function (e) {
             __showBootError((e.reason && (e.reason.message || e.reason)) || '未捕获的 Promise 错误');
@@ -332,7 +333,7 @@
         });
     </script>
     <script type="module">
-        import * as THREE from './vendor/three/build/three.module.js';
+        import * as THREE from './vendor/three/build/three.module.min.js';
         import { EffectComposer } from './vendor/three/addons/postprocessing/EffectComposer.js';
         import { RenderPass } from './vendor/three/addons/postprocessing/RenderPass.js';
         import { UnrealBloomPass } from './vendor/three/addons/postprocessing/UnrealBloomPass.js';
