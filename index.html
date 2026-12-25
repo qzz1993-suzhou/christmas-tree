@@ -459,12 +459,16 @@
                 if (th) th.textContent = '点“开启手势”用手挥动控制：握拳=成树 · 张开=散开 · 捏合=聚焦';
                 // 竖屏手机：树整体上移、给底部按钮留位，整棵树都在可视区内
                 camera.position.y = -0.8;
-                VIEW.zoom = VIEW.zoomNow = 1.0;
+                VIEW.zoom = VIEW.zoomNow = 1.12;  // 竖屏窄：再拉远一点，树冠两侧不被裁掉
             }
             if (window.isSecureContext && navigator.mediaDevices && window.matchMedia('(pointer: fine)').matches) {
                 initMediaPipe().catch(() => {});
                 startCameraSimple();
             } else {
+                // 手机：不自动开摄像头（要用户点），但模型在后台先下好
+                if (window.isSecureContext && navigator.mediaDevices) {
+                    setTimeout(() => { if (!handLandmarker && !mediaPipeLoading) initMediaPipe().catch(() => {}); }, 2500);
+                }
                 const wrap = document.getElementById('webcam-wrapper');
                 if (wrap) wrap.style.display = 'none';
                 debugInfo.innerText = window.isSecureContext ? '点“重试摄像头”开启手势' : '手势需 HTTPS';
@@ -1131,42 +1135,100 @@
             }
         }
         let mediaPipeLoading = false;
+        let mediaPipeBase = null;
+        // 手势那 17MB 资源分三个源放：本地 / jsDelivr 两个镜像；谁快用谁（国内不同网络差别很大）
+        const MP_SOURCES = [
+            './vendor/mediapipe',
+            'https://cdn.jsdelivr.net/gh/qzz1993-suzhou/christmas-tree@master/vendor/mediapipe',
+            'https://fastly.jsdelivr.net/gh/qzz1993-suzhou/christmas-tree@master/vendor/mediapipe'
+        ];
+        const MP_FILES = [
+            ['vision_bundle.js', 881037],
+            ['wasm/vision_wasm_internal.js', 205745],
+            ['wasm/vision_wasm_internal.wasm', 8689767],
+            ['hand_landmarker.task', 7819105]
+        ];
+        const MP_TOTAL_MB = 17.6;
+
+        // 探测：每个源抓一次 205KB 的小文件计时，取最快（失败的源直接淘汰）
+        async function pickMediaPipeSource() {
+            const probes = MP_SOURCES.map(async (base) => {
+                const t0 = performance.now();
+                const r = await fetch(base + '/wasm/vision_wasm_internal.js', { cache: 'force-cache' });
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                await r.blob();
+                return { base, ms: performance.now() - t0 };
+            });
+            const settled = await Promise.allSettled(probes);
+            const ok = settled.filter(x => x.status === 'fulfilled').map(x => x.value).sort((a, b) => a.ms - b.ms);
+            console.log('mediapipe source:', ok.map(o => o.base + ' ' + Math.round(o.ms) + 'ms').join(' | '));
+            return ok.length ? ok[0].base : './vendor/mediapipe';
+        }
+
+        // 带进度预下载到浏览器缓存；随后 import / FilesetResolver / createFromOptions 直接命中缓存
+        async function preloadMediaPipeFiles(base, onProgress) {
+            const gotList = { v: 0 };
+            for (const [rel] of MP_FILES) {
+                const res = await fetch(base + '/' + rel, { cache: 'force-cache' });
+                if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + rel);
+                if (res.body && res.body.getReader) {
+                    const reader = res.body.getReader();
+                    for (;;) {
+                        const { done, value } = await reader.read();
+                        if (done) break;
+                        if (value) gotList.v += value.length;
+                        onProgress && onProgress(gotList.v);
+                    }
+                } else {
+                    gotList.v += (await res.blob()).size;
+                    onProgress && onProgress(gotList.v);
+                }
+            }
+        }
+
         async function initMediaPipe() {
             if (handLandmarker || mediaPipeLoading) return;
             if (!window.isSecureContext || !navigator.mediaDevices) return;
             mediaPipeLoading = true;
             video = document.getElementById('webcam');
-            setGestureStatus('手势模型加载中…（首次约 17MB，网慢请等几秒）', true);
+            const rb = document.getElementById('retry-camera-btn');
+            if (rb && rb.textContent !== '手势已开启') rb.textContent = '手势准备中…';
+            setGestureStatus('手势模型准备中…', true);
             try {
-                // 全部走本地 vendor，不依赖任何 CDN（手机局域网 / HTTPS 都能加载）
-                const mod = await import('./vendor/mediapipe/vision_bundle.js');
-                const vision = await mod.FilesetResolver.forVisionTasks('./vendor/mediapipe/wasm');
+                const base = mediaPipeBase || await pickMediaPipeSource();
+                mediaPipeBase = base;
+                await preloadMediaPipeFiles(base, (got) => {
+                    const mb = (got / 1048576).toFixed(1);
+                    setGestureStatus('手势模型下载中… 已下 ' + mb + ' MB / 约 ' + MP_TOTAL_MB + ' MB', false);
+                    if (rb && rb.textContent !== '手势已开启') rb.textContent = '手势 ' + Math.min(99, Math.round(got / 1048576 / MP_TOTAL_MB * 100)) + '%';
+                });
+                setGestureStatus('手势模型解析中…（马上好）', true);
+                const mod = await import(base === './vendor/mediapipe' ? './vendor/mediapipe/vision_bundle.js' : base + '/vision_bundle.js');
+                const vision = await mod.FilesetResolver.forVisionTasks(base + '/wasm');
+                const mk = (delegate) => mod.HandLandmarker.createFromOptions(vision, {
+                    baseOptions: { modelAssetPath: base + '/hand_landmarker.task', delegate: delegate },
+                    runningMode: "VIDEO",
+                    numHands: 1
+                });
                 try {
-                    handLandmarker = await mod.HandLandmarker.createFromOptions(vision, {
-                        baseOptions: { modelAssetPath: './vendor/mediapipe/hand_landmarker.task', delegate: "GPU" },
-                        runningMode: "VIDEO",
-                        numHands: 1
-                    });
+                    handLandmarker = await mk("GPU");
                 } catch (gpuErr) {
                     console.warn('GPU delegate failed, fallback to CPU', gpuErr);
-                    handLandmarker = await mod.HandLandmarker.createFromOptions(vision, {
-                        baseOptions: { modelAssetPath: './vendor/mediapipe/hand_landmarker.task', delegate: "CPU" },
-                        runningMode: "VIDEO",
-                        numHands: 1
-                    });
+                    handLandmarker = await mk("CPU");
                 }
                 debugInfo.innerText = "手部模型已加载，请伸出手。";
-                setGestureStatus('手势已就绪，把手伸到镜头前挥一下', true);
-                const rb = document.getElementById('retry-camera-btn');
-                if (rb) rb.textContent = '手势已开启';
+                const camOn = !!(video && video.srcObject);
+                setGestureStatus(camOn ? '手势已就绪，把手伸到镜头前挥一下' : '手势已就绪，点“开启手势”打开摄像头', true);
+                const rb2 = document.getElementById('retry-camera-btn');
+                if (rb2) rb2.textContent = camOn ? '手势已开启' : '开启手势';
                 startPredictLoop();
             } catch (e) {
                 console.warn('mediapipe init failed', e);
                 const msg = (e && (e.message || e.name)) || String(e);
                 debugInfo.innerText = "手势模型加载失败：" + msg;
                 setGestureStatus('手势模型加载失败（' + msg.slice(0, 60) + '），点“开启手势”可重试', true);
-                const rb = document.getElementById('retry-camera-btn');
-                if (rb) rb.textContent = '手势加载失败·重试';
+                const rb3 = document.getElementById('retry-camera-btn');
+                if (rb3) rb3.textContent = '手势加载失败·重试';
             } finally {
                 mediaPipeLoading = false;
             }
@@ -1364,7 +1426,8 @@
             if (retryBtn) retryBtn.addEventListener('click', () => {
                 const sel = document.getElementById('camera-select');
                 const id = sel && sel.value ? sel.value : undefined;
-                initMediaPipe().catch(() => {}).then(() => startCameraSimple(id));
+                startCameraSimple(id);                          // 先要摄像头权限，别等模型
+                if (!handLandmarker) initMediaPipe().catch(() => {});  // 模型并行下载
             });
             const camSel = document.getElementById('camera-select');
             if (camSel) camSel.addEventListener('change', () => startCameraSimple(camSel.value));

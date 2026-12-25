@@ -44,7 +44,8 @@ const server = http.createServer((req, res) => {
     const ext = path.extname(filePath).toLowerCase();
     const headers = {
         'Content-Type': mimeTypes[ext] || 'application/octet-stream',
-        'Cache-Control': 'no-store' // 手机端改了照片/文件立即可见
+        // vendor 里的大文件允许缓存（手势模型 17MB，预下载后要能命中缓存）；其余不缓存便于改完即见
+        'Cache-Control': urlPath.startsWith('/vendor/') ? 'public, max-age=3600' : 'no-store'
     };
 
     fs.stat(filePath, (err, st) => {
