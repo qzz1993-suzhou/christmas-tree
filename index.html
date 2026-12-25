@@ -391,9 +391,9 @@
                 if (rb) rb.textContent = '开启手势';
                 const th = document.getElementById('touch-hint');
                 if (th) th.textContent = '点“开启手势”用手挥动控制：握拳=成树 · 张开=散开 · 捏合=聚焦';
-                // 竖屏手机上把树放到画面中间偏上一点，并略微拉近，避让底部按钮
-                camera.position.y = 0.5;
-                VIEW.zoom = VIEW.zoomNow = 0.86;
+                // 竖屏手机：树整体上移、给底部按钮留位，整棵树都在可视区内
+                camera.position.y = -0.8;
+                VIEW.zoom = VIEW.zoomNow = 1.0;
             }
             if (window.isSecureContext && navigator.mediaDevices && window.matchMedia('(pointer: fine)').matches) {
                 initMediaPipe().catch(() => {});
