@@ -218,6 +218,17 @@
         * { -webkit-tap-highlight-color: transparent; }
         body { overscroll-behavior: none; }
         #touch-hint { display: none; }
+        #music-hint {
+            display: none; margin-top: 8px; padding: 5px 14px;
+            color: #fff3c4; font-size: 12px; letter-spacing: 1px;
+            background: rgba(0,0,0,.4); border: 1px solid rgba(212,175,55,.5); border-radius: 14px;
+        }
+        #gesture-status {
+            display: none; margin-top: 6px; padding: 4px 12px; max-width: 90vw;
+            color: rgba(255, 232, 160, 0.95); font-size: 11px; letter-spacing: 1px; text-align: center;
+            background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(212, 175, 55, 0.35);
+            border-radius: 12px; line-height: 1.5;
+        }
         #preview-panel { display: none; } /* 默认隐藏，有照片后由 addPreviewItem 打开 */
         @media (max-width: 820px), (pointer: coarse) {
             h1 { font-size: 34px; letter-spacing: 4px; }
@@ -234,8 +245,14 @@
             .upload-btn:hover { background: rgba(20, 20, 20, 0.6); color: #d4af37; box-shadow: none; }
             .hint-text { text-align: center; font-size: 8px; margin-top: 2px; }
             #touch-hint { display: block; }
-            .hint-desktop, #folder-label, #camera-select, #folder-input,
-            #webcam-wrapper { display: none !important; }
+            .hint-desktop, #folder-label, #camera-select, #folder-input { display: none !important; }
+            /* 摄像头小窗保留：手要对着镜头，看得到自己才好评判；调试文字在手机上去掉 */
+            #webcam-wrapper {
+                display: block; width: 96px; height: 72px; left: 8px;
+                bottom: calc(116px + env(safe-area-inset-bottom));
+                border-radius: 4px; box-shadow: 0 0 12px rgba(0,0,0,.8);
+            }
+            #debug-info { display: none; }
             #preview-panel {
                 left: 8px; right: auto; top: calc(64px + env(safe-area-inset-top)); bottom: auto;
                 width: 92px; max-height: 30vh; padding: 6px; gap: 4px;
@@ -256,6 +273,8 @@
 
     <div id="ui-layer">
         <h1>圣诞快乐</h1>
+        <div id="gesture-status"></div>
+        <div id="music-hint">🎵 点一下屏幕，播放圣诞歌</div>
         
         <div class="controls-wrapper">
             <div class="btn-group">
@@ -277,7 +296,7 @@
                     选择音乐
                     <input type="file" id="music-input" accept="audio/*">
                 </label>
-                <button class="upload-btn" id="music-btn" disabled>播放音乐</button>
+                <button class="upload-btn" id="music-btn">暂停音乐</button>
             </div>
             <div class="hint-text" id="music-name">未选择音乐</div>
             <div class="hint-text hint-desktop">用“选择文件夹”一次加载全部照片</div>
@@ -293,6 +312,8 @@
     </div>
 
     <audio id="bg-music" loop preload="auto" style="display:none"></audio>
+    <!-- 内置圣诞歌（公版旋律，tools/make_music.py 合成）：Jingle Bells + Silent Night -->
+    <audio id="builtin-music" src="./audio/christmas.mp3" loop preload="auto" style="display:none"></audio>
 
     <div id="preview-panel">
         <div id="preview-title">预览</div>
@@ -398,6 +419,16 @@
         let caneTexture; 
         let snowSystem; // 新增：雪花系统
         const debugInfo = document.getElementById('debug-info');
+        let __statusAt = 0;
+        function setGestureStatus(msg, force) {
+            const el = document.getElementById('gesture-status');
+            if (!el) return;
+            const now = performance.now();
+            if (!force && now - __statusAt < 250) return;
+            __statusAt = now;
+            el.textContent = msg;
+            el.style.display = msg ? 'block' : 'none';
+        }
 
         async function init() {
             initThree();
@@ -411,6 +442,16 @@
             setupPostProcessing();
             setupEvents();
             setupTouchControls();
+            // 内置圣诞歌：先尝试直接播，被浏览器拦就等第一次点屏幕
+            tryPlayMusic(false);
+            const unlockMusic = () => {
+                const a = currentAudio();
+                if (a && a.paused) tryPlayMusic(true);
+                window.removeEventListener('pointerdown', unlockMusic, true);
+                window.removeEventListener('keydown', unlockMusic, true);
+            };
+            window.addEventListener('pointerdown', unlockMusic, true);
+            window.addEventListener('keydown', unlockMusic, true);
             if (IS_TOUCH) {
                 const rb = document.getElementById('retry-camera-btn');
                 if (rb) rb.textContent = '开启手势';
@@ -924,6 +965,38 @@
         }
         
         let bgMusic, musicBtn, musicNameEl, currentMusicUrl = null;
+        let builtinMusic = null;
+        function currentAudio() {
+            if (bgMusic && bgMusic.src) return bgMusic;      // 用户自己选的音乐优先
+            return builtinMusic || (builtinMusic = document.getElementById('builtin-music'));
+        }
+        function refreshMusicBtn() {
+            const btn = document.getElementById('music-btn');
+            if (!btn) return;
+            const a = currentAudio();
+            btn.disabled = false;
+            btn.textContent = a && !a.paused ? '暂停音乐' : '播放音乐';
+        }
+        function showMusicHint(show) {
+            const el = document.getElementById('music-hint');
+            if (el) el.style.display = show ? 'block' : 'none';
+        }
+        // 自动播放：手机浏览器一般不允许“有声自动播放”，被拦就提示点一下屏幕
+        function tryPlayMusic(fromGesture) {
+            const a = currentAudio();
+            if (!a) return;
+            a.volume = 0.55;
+            const p = a.play();
+            if (p && p.catch) {
+                p.then(() => { showMusicHint(false); refreshMusicBtn(); })
+                 .catch(() => {
+                     refreshMusicBtn();
+                     if (!fromGesture) showMusicHint(true);
+                 });
+            } else {
+                showMusicHint(false); refreshMusicBtn();
+            }
+        }
         function handleMusicUpload(e) {
             const f = e.target.files && e.target.files[0];
             if (!f) return;
@@ -933,25 +1006,21 @@
             musicNameEl = document.getElementById('music-name');
             if (currentMusicUrl) URL.revokeObjectURL(currentMusicUrl);
             currentMusicUrl = URL.createObjectURL(f);
+            if (builtinMusic) builtinMusic.pause();          // 换成用户自己的音乐
             bgMusic.src = currentMusicUrl;
             bgMusic.volume = 0.5;
             bgMusic.loop = true;
             musicBtn.disabled = false;
             musicNameEl.innerText = '正在播放：' + f.name;
             musicBtn.innerText = '暂停音乐';
+            showMusicHint(false);
             bgMusic.play().catch(() => { musicBtn.innerText = '播放音乐'; });
         }
         function toggleMusic() {
-            bgMusic = document.getElementById('bg-music');
-            musicBtn = document.getElementById('music-btn');
-            if (!bgMusic || !bgMusic.src) return;
-            if (bgMusic.paused) {
-                bgMusic.play();
-                musicBtn.innerText = '暂停音乐';
-            } else {
-                bgMusic.pause();
-                musicBtn.innerText = '播放音乐';
-            }
+            const a = currentAudio();
+            if (!a) return;
+            if (a.paused) tryPlayMusic(true);
+            else { a.pause(); refreshMusicBtn(); }
         }
 
         function handleImageUpload(e) {
@@ -1010,8 +1079,10 @@
             if (cameraStarting) return;
             if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
                 debugInfo.innerText = '当前环境不支持摄像头（需 HTTPS）';
+                setGestureStatus('这个浏览器打不开摄像头，请用系统 Safari / Chrome 打开', true);
                 return;
             }
+            setGestureStatus('正在请求摄像头权限…', true);
             if (video && video.srcObject && !deviceId) return;
             cameraStarting = true;
             video = document.getElementById('webcam');
@@ -1033,6 +1104,7 @@
                     if (!cams.length) {
                         cameraStarting = false;
                         debugInfo.innerText = "没有摄像头";
+                        setGestureStatus('这台设备没有可用的摄像头', true);
                         const wrap = document.getElementById('webcam-wrapper');
                         if (wrap) wrap.style.display = 'none';
                         return null;
@@ -1042,16 +1114,17 @@
                     if (!stream) return;
                     stopCamera();
                     video.srcObject = stream;
-                    if (!video._predictStarted) {
-                        video.addEventListener("loadeddata", predictWebcam);
-                        video._predictStarted = true;
-                    }
+                    try { video.play(); } catch (e) {}
+                    startPredictLoop();   // 立刻起循环（iOS 上 loadeddata 事件可能早于监听注册）
                     debugInfo.innerText = "摄像头已开启";
                     const wrap = document.getElementById('webcam-wrapper');
                     if (wrap) wrap.style.display = '';
+                    setGestureStatus(handLandmarker ? '摄像头已开启，把手伸到镜头前' : '摄像头已开启，正在加载手势模型…', true);
                 }).catch(e => {
                     cameraStarting = false;
                     debugInfo.innerText = "摄像头错误：" + e.message;
+                    const m = /NotAllowed|Permission/i.test(e.name + e.message) ? '摄像头权限被拒绝了，请在浏览器设置里允许' : ('摄像头打不开：' + (e.message || e.name));
+                    setGestureStatus(m, true);
                 }).finally(() => { cameraStarting = false; });
             }
         }
@@ -1061,6 +1134,7 @@
             if (!window.isSecureContext || !navigator.mediaDevices) return;
             mediaPipeLoading = true;
             video = document.getElementById('webcam');
+            setGestureStatus('手势模型加载中…（首次约 17MB，网慢请等几秒）', true);
             try {
                 // 全部走本地 vendor，不依赖任何 CDN（手机局域网 / HTTPS 都能加载）
                 const mod = await import('./vendor/mediapipe/vision_bundle.js');
@@ -1080,33 +1154,66 @@
                     });
                 }
                 debugInfo.innerText = "手部模型已加载，请伸出手。";
+                setGestureStatus('手势已就绪，把手伸到镜头前挥一下', true);
+                const rb = document.getElementById('retry-camera-btn');
+                if (rb) rb.textContent = '手势已开启';
+                startPredictLoop();
             } catch (e) {
                 console.warn('mediapipe init failed', e);
-                debugInfo.innerText = "手势模型加载失败（不影响其他功能）";
+                const msg = (e && (e.message || e.name)) || String(e);
+                debugInfo.innerText = "手势模型加载失败：" + msg;
+                setGestureStatus('手势模型加载失败（' + msg.slice(0, 60) + '），点“开启手势”可重试', true);
+                const rb = document.getElementById('retry-camera-btn');
+                if (rb) rb.textContent = '手势加载失败·重试';
             } finally {
                 mediaPipeLoading = false;
             }
         }
 
         let lastVideoTime = -1;
-        async function predictWebcam() {
-            if (video.currentTime !== lastVideoTime) {
-                lastVideoTime = video.currentTime;
-                if (handLandmarker) {
-                    const result = handLandmarker.detectForVideo(video, performance.now());
-                    processGestures(result);
+        let predictLoopStarted = false;
+        function startPredictLoop() {
+            if (predictLoopStarted) return;
+            predictLoopStarted = true;
+            const tick = () => {
+                try {
+                    if (handLandmarker && video && video.readyState >= 2 && video.videoWidth > 0) {
+                        if (video.currentTime !== lastVideoTime) {
+                            lastVideoTime = video.currentTime;
+                            const result = handLandmarker.detectForVideo(video, performance.now());
+                            processGestures(result);
+                        }
+                    }
+                } catch (err) {
+                    const now = performance.now();
+                    if (!window.__detectErrAt || now - window.__detectErrAt > 4000) {
+                        window.__detectErrAt = now;
+                        console.warn('detect failed', err);
+                        setGestureStatus('手部识别出错：' + ((err && err.message) || err).toString().slice(0, 60), true);
+                    }
                 }
-            }
-            requestAnimationFrame(predictWebcam);
+                requestAnimationFrame(tick);
+            };
+            requestAnimationFrame(tick);
         }
 
         // 修复核心：使用相对比例而非绝对距离
         function processGestures(result) {
             if (result.landmarks && result.landmarks.length > 0) {
                 STATE.hand.detected = true;
+                STATE.hand.cam = true;              // 来自摄像头（鼠标 mousemove 不会设这个）
                 const lm = result.landmarks[0];
-                STATE.hand.x = (lm[9].x - 0.5) * 2; 
-                STATE.hand.y = (lm[9].y - 0.5) * 2;
+                const hx = (lm[9].x - 0.5) * 2;
+                const hy = (lm[9].y - 0.5) * 2;
+                // 手左右/上下移动 → 树跟着转（对手的反馈，默认“圣诞树”模式也能看出来）
+                if (STATE.hand.prevX !== undefined) {
+                    const dx = hx - STATE.hand.prevX, dy = hy - STATE.hand.prevY;
+                    if (Math.abs(dx) < 0.35) STATE.rotation.y += dx * 2.6;
+                    if (Math.abs(dy) < 0.35) STATE.rotation.x = Math.max(-0.4, Math.min(0.4, STATE.rotation.x + dy * 0.9));
+                }
+                STATE.hand.prevX = hx; STATE.hand.prevY = hy;
+                STATE.hand.x = hx;
+                STATE.hand.y = hy;
 
                 const thumb = lm[4]; 
                 const index = lm[8]; 
@@ -1132,6 +1239,8 @@
 
                 // 调试显示
                 debugInfo.innerText = `大小：${handSize.toFixed(2)} | 伸展：${extensionRatio.toFixed(2)} | 捏合：${pinchRatio.toFixed(2)} | 模式：${STATE.mode}`;
+                const modeName = STATE.mode === 'TREE' ? '圣诞树' : (STATE.mode === 'SCATTER' ? '散开' : '聚焦');
+                setGestureStatus(`检测到手 ✓ ${modeName}（伸展 ${extensionRatio.toFixed(2)} / 捏合 ${pinchRatio.toFixed(2)}）· 左右移动手可转动树`, false);
 
                 // 5. 状态判定优化
                 // 优先检查握拳 (Tree)，防止因为大拇指靠近食指而被误判为 Focus
@@ -1158,7 +1267,10 @@
                 }
             } else {
                 STATE.hand.detected = false;
+                STATE.hand.cam = false;
+                STATE.hand.prevX = undefined;
                 debugInfo.innerText = "未检测到手";
+                setGestureStatus('没看到手：把手掌对着镜头、离远一点（约一臂），光线亮一些', false);
             }
         }
 
@@ -1304,8 +1416,11 @@
                 STATE.rotation.x += (targetRotX - STATE.rotation.x) * 3.0 * dt;
             } else {
                 if(STATE.mode === 'TREE') {
-                    STATE.rotation.y += 0.3 * dt;
-                    STATE.rotation.x += (0 - STATE.rotation.x) * 2.0 * dt;
+                    if (!(STATE.hand.detected && STATE.hand.cam)) {
+                        STATE.rotation.y += 0.3 * dt;
+                        STATE.rotation.x += (0 - STATE.rotation.x) * 2.0 * dt;
+                    }
+                    // 有手在镜头里：rotation 由 processGestures 按手的位移推进（已在那边累加）
                 } else {
                       STATE.rotation.y += 0.1 * dt; 
                 }
@@ -1330,7 +1445,7 @@
         }
 
         // 调试钩子（不影响功能）
-        window.__tree = { VIEW, STATE, get camera() { return camera; }, get renderer() { return renderer; }, particleSystem, CONFIG };
+        window.__tree = { VIEW, STATE, get camera() { return camera; }, get renderer() { return renderer; }, particleSystem, CONFIG, processGestures, get handLandmarker() { return handLandmarker; } };
         try {
             init();
         } catch (err) {
