@@ -1,2 +1,12 @@
 server.log
 _test_detect.bat
+__pycache__/
+
+# 原图不入库（体积大、还带 GPS 等 EXIF）；线上只用 images/final/ 里的压缩版
+images/*.jpg
+images/*.JPG
+images/*.jpeg
+images/*.JPEG
+images/*.png
+images/*.heic
+images/*.HEIC

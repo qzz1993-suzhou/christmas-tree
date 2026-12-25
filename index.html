@@ -439,40 +439,28 @@
         // --- 增强版图片加载系统 ---
         function loadPredefinedImages() {
             const loader = new THREE.TextureLoader();
-            CONFIG.preload.images.forEach(url => {
-                loader.load(url, 
-                    (t) => { 
-                        t.colorSpace = THREE.SRGBColorSpace; 
-                        addPhotoToScene(t, { previewSrc: url, name: url });
-                    },
-                    undefined,
-                    (e) => { console.log(`Skipped: ${url}`); }
-                );
-            });
+            const loadOne = (url) => loader.load(url, (t) => {
+                t.colorSpace = THREE.SRGBColorSpace;
+                addPhotoToScene(t, { previewSrc: url, name: url });
+            }, undefined, () => {});
 
-            if (CONFIG.preload.autoScanLocal) {
+            // 优先读构建脚本生成的清单 images/manifest.json（命名不受限制、也不会打一堆 404）
+            const legacy = () => {
+                CONFIG.preload.images.forEach(loadOne);
+                if (!CONFIG.preload.autoScanLocal) return;
                 for (let i = 1; i <= CONFIG.preload.scanCount; i++) {
-                    const pathJpg = `./images/(${i}).jpg`;
-                    const pathPng = `./images/(${i}).png`;
-                    loader.load(pathJpg, 
-                        (t) => { 
-                            t.colorSpace = THREE.SRGBColorSpace; 
-                            addPhotoToScene(t, { previewSrc: pathJpg, name: pathJpg });
-                        },
-                        undefined,
-                        () => {
-                             loader.load(pathPng, 
-                                (t) => { 
-                                    t.colorSpace = THREE.SRGBColorSpace; 
-                                    addPhotoToScene(t, { previewSrc: pathPng, name: pathPng });
-                                },
-                                undefined,
-                                () => {} 
-                             );
-                        }
-                    );
+                    const jpg = `./images/(${i}).jpg`, png = `./images/(${i}).png`;
+                    loader.load(jpg, (t) => { t.colorSpace = THREE.SRGBColorSpace; addPhotoToScene(t, { previewSrc: jpg, name: jpg }); },
+                        undefined, () => { loader.load(png, (t) => { t.colorSpace = THREE.SRGBColorSpace; addPhotoToScene(t, { previewSrc: png, name: png }); }, undefined, () => {}); });
                 }
-            }
+            };
+            fetch('./images/manifest.json', { cache: 'no-cache' })
+                .then(r => (r.ok ? r.json() : null))
+                .then(list => {
+                    if (Array.isArray(list) && list.length) list.forEach(f => loadOne('./images/' + f));
+                    else legacy();
+                })
+                .catch(() => legacy());
         }
 
         function initThree() {
@@ -902,7 +890,7 @@
             
             frame.scale.set(width/1.2, height/1.2, 1);
 
-            const s = 0.8;
+            const s = IS_TOUCH ? 1.15 : 1.0; // 手机上树上的照片大一点才看得清（原来是 0.8）
             group.scale.set(s,s,s);
             
             photoMeshGroup.add(group);
