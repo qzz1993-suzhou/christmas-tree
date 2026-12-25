@@ -213,14 +213,6 @@
         }
     </style>
     
-    <script type="importmap">
-        {
-            "imports": {
-                "three": "./vendor/three/build/three.module.js",
-                "three/addons/": "./vendor/three/addons/"
-            }
-        }
-    </script>
     <style>
         /* ===== 手机 / 触屏适配 (deployed 2026-12-25) ===== */
         * { -webkit-tap-highlight-color: transparent; }
@@ -257,7 +249,7 @@
 
     <div id="loader">
         <div class="spinner"></div>
-        <div class="loader-text">正在加载回忆</div>
+        <div class="loader-text" id="loader-text">正在加载回忆</div>
     </div>
 
     <div id="canvas-container"></div>
@@ -307,12 +299,44 @@
         <div id="preview-list"></div>
     </div>
 
+    <script>
+        // 启动诊断：任何加载/运行错误直接显示在加载页，别再让朋友对着“正在加载回忆”干等
+        window.__bootErrors = [];
+        function __showBootError(msg) {
+            window.__bootErrors.push(msg);
+            var el = document.getElementById('loader-text');
+            if (!el) return;
+            el.innerHTML = '加载失败：' + String(msg).slice(0, 200) +
+                '<br><span style="font-size:11px;letter-spacing:1px;opacity:.75">请用手机系统浏览器（Safari / Chrome）再打开一次，或把这段字截图发给树的主人</span>';
+        }
+        window.addEventListener('error', function (e) {
+            if (e && e.target && (e.target.src || e.target.href)) { __showBootError('资源加载失败 ' + (e.target.src || e.target.href)); return; }
+            __showBootError((e && e.message) || '未知脚本错误');
+        }, true);
+        window.addEventListener('unhandledrejection', function (e) {
+            __showBootError((e.reason && (e.reason.message || e.reason)) || '未捕获的 Promise 错误');
+        });
+        // 看门狗：卡住 10s / 30s 给提示
+        document.addEventListener('DOMContentLoaded', function () {
+            setTimeout(function () {
+                var el = document.getElementById('loader-text');
+                if (el && !window.__bootErrors.length && !window.__tree) el.textContent = '正在加载…（网络偏慢，请稍等）';
+            }, 10000);
+            setTimeout(function () {
+                var el = document.getElementById('loader-text');
+                if (el && !window.__bootErrors.length && !window.__tree) {
+                    el.innerHTML = '一直停在这里？请点右上角“在浏览器打开”用系统浏览器（Safari / Chrome）重试<br>' +
+                        '<span style="font-size:11px;opacity:.75">若手机较老、不支持 WebGL，3D 场景无法显示</span>';
+                }
+            }, 30000);
+        });
+    </script>
     <script type="module">
-        import * as THREE from 'three';
-        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-        import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-        import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'; 
+        import * as THREE from './vendor/three/build/three.module.js';
+        import { EffectComposer } from './vendor/three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from './vendor/three/addons/postprocessing/RenderPass.js';
+        import { UnrealBloomPass } from './vendor/three/addons/postprocessing/UnrealBloomPass.js';
+        import { RoomEnvironment } from './vendor/three/addons/environments/RoomEnvironment.js'; 
 
         // --- 核心配置 ---
         const CONFIG = {
@@ -1318,7 +1342,16 @@
 
         // 调试钩子（不影响功能）
         window.__tree = { VIEW, STATE, get camera() { return camera; }, get renderer() { return renderer; }, particleSystem, CONFIG };
-        init();
+        try {
+            init();
+        } catch (err) {
+            console.error('init failed', err);
+            __showBootError((err && err.message) || String(err));
+        }
+    </script>
+    <script nomodule>
+        var el = document.getElementById('loader-text');
+        if (el) el.textContent = '这个浏览器太旧，请用手机自带的 Safari / Chrome 打开';
     </script>
 </body>
 </html>
