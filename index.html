@@ -944,9 +944,10 @@
             return group;
         }
 
+        let allowPreview = false; // 首次加载（manifest/预置图）不弹预览面板，用户自己选图后才弹
         function addPreviewItem(src, entry) {
             const panel = document.getElementById('preview-panel');
-            if (panel) panel.style.display = 'flex';
+            if (panel && allowPreview) panel.style.display = 'flex';
             const list = document.getElementById('preview-list');
             if (!list) return;
             const btn = document.createElement('button');
@@ -1026,6 +1027,7 @@
         function handleImageUpload(e) {
             const files = e.target.files;
             if(!files.length) return;
+            allowPreview = true;
             
             Array.from(files).forEach(f => {
                 if (!f.type.startsWith('image/')) return;
